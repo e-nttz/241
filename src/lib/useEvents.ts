@@ -19,6 +19,24 @@ export function useNewEvents(state: PublicState | null, onEvent: (e: GameEvent, 
   }, [state?.event?.seq, state]);
 }
 
+/**
+ * Coupe les sons en cours dès que la partie change d'étape (phase, tour ou manche) ou se met en pause.
+ * À appeler AVANT useNewEvents : les effets s'exécutent dans l'ordre, donc les sons de la nouvelle
+ * étape démarrent juste après la coupure.
+ */
+export function useStopSoundsOnStep(state: PublicState | null, manager: SoundManager) {
+  const step = state ? `${state.round_no}|${state.turn_id}|${state.phase}` : null;
+  const last = useRef<string | null>(null);
+  useEffect(() => {
+    if (step === null) return;
+    if (last.current !== null && last.current !== step) manager.stop();
+    last.current = step;
+  }, [step, manager]);
+  useEffect(() => {
+    if (state?.paused) manager.stop();
+  }, [state?.paused, manager]);
+}
+
 /** Charge les sons : tous ceux de l'animateur (pupitre) ou seulement ceux marqués « joueurs ». */
 export function useSoundManager(sessionId: string | null | undefined, mode: 'host' | 'player') {
   const manager = useMemo(() => new SoundManager(), []);

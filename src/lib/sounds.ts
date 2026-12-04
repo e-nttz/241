@@ -62,13 +62,43 @@ export class SoundManager {
     if (!this.playing) this.next();
   }
 
+  /** Sons en cours de lecture (un son long peut continuer pendant que le suivant démarre). */
+  private active = new Set<HTMLAudioElement>();
+  /** Incrémenté à chaque arrêt : invalide les minuteries et fins de lecture des sons coupés. */
+  private generation = 0;
+
+  /** Coupe immédiatement tous les sons en cours et vide la file d'attente (fondu de 250 ms). */
   stop() {
+    this.generation++;
     this.queue = [];
-    if (this.current) {
-      this.current.pause();
-      this.current.currentTime = 0;
-    }
     this.playing = false;
+    this.current = null;
+    for (const a of Array.from(this.active)) this.fadeOut(a);
+    this.active.clear();
+  }
+
+  private fades = new Map<HTMLAudioElement, number>();
+
+  private fadeOut(a: HTMLAudioElement) {
+    this.cancelFade(a);
+    const start = a.volume;
+    let step = 0;
+    const id = window.setInterval(() => {
+      step++;
+      a.volume = Math.max(0, start * (1 - step / 5));
+      if (step >= 5) {
+        this.cancelFade(a);
+        a.pause();
+        a.currentTime = 0;
+        a.volume = 1;
+      }
+    }, 50);
+    this.fades.set(a, id);
+  }
+
+  private cancelFade(a: HTMLAudioElement) {
+    const id = this.fades.get(a);
+    if (id !== undefined) { window.clearInterval(id); this.fades.delete(a); }
   }
 
   private next() {
@@ -77,14 +107,25 @@ export class SoundManager {
     const list = this.byEvent.get(ev) || [];
     const a = list[Math.floor(Math.random() * list.length)];
     if (!a) { this.next(); return; }
+    const gen = this.generation;
     this.playing = true;
     this.current = a;
+    this.cancelFade(a); // le même fichier peut être relancé pendant son fondu
+    a.volume = 1;
     a.currentTime = 0;
+    this.active.add(a);
     let done = false;
-    const finish = () => { if (done) return; done = true; a.removeEventListener('ended', finish); this.next(); };
-    a.addEventListener('ended', finish);
+    const onEnded = () => { this.active.delete(a); finish(); };
+    const finish = () => {
+      if (done) return;
+      done = true;
+      a.removeEventListener('ended', onEnded);
+      if (gen !== this.generation) return; // son coupé entre-temps : ne pas relancer la file
+      this.next();
+    };
+    a.addEventListener('ended', onEnded);
     // Ne bloque pas la file au-delà de 4 s si le son est long
     window.setTimeout(finish, Math.min(4000, (a.duration && isFinite(a.duration) ? a.duration * 1000 : 4000)));
-    a.play().catch(() => finish());
+    a.play().catch(() => { this.active.delete(a); finish(); });
   }
 }

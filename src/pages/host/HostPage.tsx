@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { rpc } from '../../lib/supabase';
 import { useSessionState } from '../../lib/useSessionState';
-import { useNewEvents, useSoundManager } from '../../lib/useEvents';
+import { useNewEvents, useSoundManager, useStopSoundsOnStep } from '../../lib/useEvents';
 import { serverNow, syncClock } from '../../lib/time';
 import type { GameEvent } from '../../lib/types';
 import { Toasts, useToasts } from '../../components/ui';
@@ -54,6 +54,7 @@ export default function HostPage() {
     return () => window.clearInterval(id);
   }, [sessionId, state?.status]);
 
+  useStopSoundsOnStep(state, manager);
   useNewEvents(state, (e) => {
     setLastEvent(e);
     if (soundOn && e.sounds?.length) manager.playSequence(e.sounds);

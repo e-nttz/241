@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { rpc } from '../../lib/supabase';
 import { useSessionState } from '../../lib/useSessionState';
-import { useNewEvents, useSoundManager } from '../../lib/useEvents';
+import { useNewEvents, useSoundManager, useStopSoundsOnStep } from '../../lib/useEvents';
 import { syncClock } from '../../lib/time';
 import { eventFx } from '../../lib/eventFx';
 import { COLORS, LETTERS } from '../../lib/constants';
@@ -52,6 +52,7 @@ export default function PlayPage() {
   const meId = pv?.player.id || null;
   const me = state?.players.find((p) => p.id === meId);
 
+  useStopSoundsOnStep(state, manager);
   useNewEvents(state, (e, s) => {
     const fx = eventFx(e, s, meId, prevStatus.current === 'alive');
     if (fx) {
