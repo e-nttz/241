@@ -77,7 +77,8 @@ export default function Sounds() {
       <h1>Sons</h1>
       <p className="muted">MP3 uniquement, 10 Mo maximum par fichier. Vous pouvez ajouter plusieurs sons par événement :
         l'application en joue un au hasard. Les sons sont joués sur le grand écran ; cochez la case pour les jouer aussi
-        sur les écrans des joueurs.</p>
+        sur les écrans des joueurs. Les sons « Bonne réponse », « Mauvaise réponse », « Élimination » et « Repêchage »
+        sont joués uniquement sur l'écran du joueur concerné. Tout son en cours est coupé au passage à l'étape suivante.</p>
       <ErrorMsg error={error} />
       <div className="sound-grid">
         {SOUND_EVENTS.map((ev) => {
@@ -86,8 +87,11 @@ export default function Sounds() {
             <div key={ev.key} className="card sound-card">
               <div className="sound-head">
                 <h3>{ev.label}</h3>
-                <label className="check small"><input type="checkbox" checked={!!onPlayers[ev.key]} onChange={(e) => togglePlayers(ev.key, e.target.checked)} /> jouer aussi chez les joueurs</label>
+                {ev.personal
+                  ? <span className="chip chip-violet small" title="Jamais sur le grand écran">uniquement chez le joueur concerné</span>
+                  : <label className="check small"><input type="checkbox" checked={!!onPlayers[ev.key]} onChange={(e) => togglePlayers(ev.key, e.target.checked)} /> jouer aussi chez les joueurs</label>}
               </div>
+              {ev.background && <p className="muted small">Jouée en boucle, à volume réduit, dès qu'aucun autre son ne joue. Elle s'interrompt automatiquement pendant les autres sons.</p>}
               {list.length === 0 && <p className="muted small">Aucun son.</p>}
               <ul className="sound-list">
                 {list.map((s) => (

@@ -40,7 +40,7 @@ function EventBanner({ ev }: { ev: GameEvent | null }) {
     if (!ev || !['hacker', 'bonus', 'rescue', 'champion'].includes(ev.type)) return;
     if (ev.type === 'bonus' && ev.actor === 'player') return; // bonus individuels : discrets
     setShown(ev);
-    const t = window.setTimeout(() => setShown(null), 4000);
+    const t = window.setTimeout(() => setShown(null), 6500);
     return () => window.clearTimeout(t);
   }, [ev?.seq]);
   if (!shown) return null;
@@ -208,7 +208,7 @@ function QuestionBlock({ s, onExpire }: { s: PublicState; onExpire?: () => void 
     <div className="qblock" key={`${s.turn_id}-${q.prompt}`}>
       <div className="q-head">
         <div className="q-prompt">{q.prompt}</div>
-        {live && <Countdown deadline={s.deadline} startedAt={s.started_at} paused={s.paused} pausedAt={s.paused_at} size={140} onExpire={onExpire} />}
+        {live && <Countdown key={s.deadline ?? ''} deadline={s.deadline} startedAt={s.started_at} paused={s.paused} pausedAt={s.paused_at} size={140} onExpire={onExpire} />}
       </div>
       <QuestionMedia q={q} big />
       <Choices choices={q.choices} correct={q.correct ?? null} big />

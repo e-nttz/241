@@ -4,6 +4,7 @@ import { rpc } from '../../lib/supabase';
 import { useSessionState } from '../../lib/useSessionState';
 import { useNewEvents, useSoundManager, useStopSoundsOnStep } from '../../lib/useEvents';
 import { serverNow, syncClock } from '../../lib/time';
+import { sharedSounds } from '../../lib/eventFx';
 import type { GameEvent } from '../../lib/types';
 import { Toasts, useToasts } from '../../components/ui';
 import BigScreen from './BigScreen';
@@ -32,6 +33,10 @@ export default function HostPage() {
 
   const setSoundOn = (v: boolean) => { setSoundOnState(v); localStorage.setItem(soundKey, v ? '1' : '0'); };
   useEffect(() => { manager.enabled = soundOn; }, [soundOn, manager]);
+  // musique de fond : jouée quand aucun autre son ne joue
+  const [bgOn, setBgOnState] = useState(() => localStorage.getItem('quiz.hostBackground') !== '0');
+  const setBgOn = (v: boolean) => { setBgOnState(v); localStorage.setItem('quiz.hostBackground', v ? '1' : '0'); };
+  useEffect(() => { manager.setBackground(bgOn); }, [bgOn, manager]);
   useEffect(() => { syncClock(); }, []);
 
   const refresh = useCallback(() => {
@@ -57,7 +62,9 @@ export default function HostPage() {
   useStopSoundsOnStep(state, manager);
   useNewEvents(state, (e) => {
     setLastEvent(e);
-    if (soundOn && e.sounds?.length) manager.playSequence(e.sounds);
+    // bonne/mauvaise réponse, élimination, repêchage : jamais sur le grand écran (écran du joueur concerné uniquement)
+    const sounds = sharedSounds(e.sounds);
+    if (soundOn && sounds.length) manager.playSequence(sounds);
   });
 
   // Fin de chrono : le serveur vérifie l'échéance sur sa propre horloge
@@ -114,7 +121,7 @@ export default function HostPage() {
             <button className="btn btn-sm btn-ghost" onClick={toggleFullscreen}>Plein écran</button>
             <span className={`conn ${connected ? 'on' : 'off'}`} title={connected ? 'Temps réel connecté' : 'Reconnexion…'} />
           </div>
-          <ControlPanel state={state} hv={hv} sounds={manager} soundOn={soundOn} setSoundOn={setSoundOn} toast={push} refresh={refresh} />
+          <ControlPanel state={state} hv={hv} sounds={manager} soundOn={soundOn} setSoundOn={setSoundOn} bgOn={bgOn} setBgOn={setBgOn} toast={push} refresh={refresh} />
         </aside>
       )}
       {mode === 'both' && !panelOpen && (

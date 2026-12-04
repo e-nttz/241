@@ -64,7 +64,8 @@ create index if not exists questions_game_level_idx on public.questions(game_id,
 create table if not exists public.sounds (
   id uuid primary key default gen_random_uuid(),
   owner uuid not null default auth.uid() references auth.users(id) on delete cascade,
-  event text not null check (event in ('suspense','correct','wrong','rescue','elimination','champion','intro','hacker','bonus')),
+  event text not null check (event in ('suspense','correct','wrong','rescue','elimination','champion','intro','hacker','bonus',
+                                     'themes','answers_closed','victory','background')),
   name text not null,
   path text not null,             -- chemin dans le bucket "sounds"
   created_at timestamptz not null default now()
@@ -167,6 +168,7 @@ create table if not exists public.answers (
   answered_at timestamptz not null default clock_timestamp(),
   correct boolean,
   eliminated boolean not null default false,
+  spectator boolean not null default false,     -- réponse d'un joueur déjà éliminé (sans effet sur la partie)
   unique (turn_id, player_id)
 );
 

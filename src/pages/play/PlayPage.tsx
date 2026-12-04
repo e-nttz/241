@@ -4,7 +4,7 @@ import { rpc } from '../../lib/supabase';
 import { useSessionState } from '../../lib/useSessionState';
 import { useNewEvents, useSoundManager, useStopSoundsOnStep } from '../../lib/useEvents';
 import { syncClock } from '../../lib/time';
-import { eventFx } from '../../lib/eventFx';
+import { eventFx, sharedSounds } from '../../lib/eventFx';
 import { COLORS, LETTERS } from '../../lib/constants';
 import type { PlayerView, PublicState } from '../../lib/types';
 import { Choices, Countdown, FlashOverlay, QuestionMedia, StatusBanner, Toasts, useFlash, useToasts } from '../../components/ui';
@@ -19,13 +19,15 @@ export default function PlayPage() {
   const [pending, setPending] = useState<number | null>(null);
   const { manager, count } = useSoundManager(stored?.session_id, 'player');
   const [soundAsked, setSoundAsked] = useState(false);
-  const { flash, banner, show, setBanner } = useFlash();
+  const { flash, banner, show, setBanner, close } = useFlash();
   const { items, push } = useToasts();
   const prevStatus = useRef<string | null>(null);
   const lastBonusSound = useRef(0);
 
   useEffect(() => { if (!stored) nav(`/join/${code}`, { replace: true }); }, [stored, code, nav]);
   useEffect(() => { syncClock(); }, []);
+  // musique de fond chez les joueurs uniquement si l'animateur l'a cochée « jouer aussi chez les joueurs »
+  useEffect(() => { manager.setBackground(true); }, [manager]);
 
   const refresh = useCallback(async () => {
     if (!stored) return;
@@ -59,14 +61,15 @@ export default function PlayPage() {
       if (fx.full) show(fx.color, fx.title, fx.text, fx.blink);
       else setBanner({ color: fx.color, text: fx.text ? `${fx.title} — ${fx.text}` : fx.title });
     }
-    if (e.sounds?.length) {
-      // évite une cascade de jingles quand beaucoup de joueurs utilisent un bonus
-      if (e.type === 'bonus' && e.actor === 'player') {
-        if (Date.now() - lastBonusSound.current < 3000) return;
-        lastBonusSound.current = Date.now();
-      }
-      manager.playSequence(e.sounds);
+    // sons communs + sons personnels (bonne/mauvaise réponse, élimination, repêchage : seulement si je suis concerné)
+    let sounds = sharedSounds(e.sounds);
+    // évite une cascade de jingles quand beaucoup de joueurs utilisent un bonus
+    if (e.type === 'bonus' && e.actor === 'player') {
+      if (Date.now() - lastBonusSound.current < 3000) sounds = [];
+      else lastBonusSound.current = Date.now();
     }
+    sounds = [...(fx?.personal || []), ...sounds];
+    if (sounds.length) manager.playSequence(sounds);
   });
   // statut mémorisé APRÈS le traitement de l'événement (pour savoir si le joueur était en jeu avant)
   useEffect(() => { if (me) prevStatus.current = me.status; }, [state?.updated_at, me?.status]);
@@ -83,10 +86,11 @@ export default function PlayPage() {
   const p = pv.player;
   const isCand = p.role === 'candidate';
   const alive = p.status === 'alive';
-  const answer = pv.my_answer ?? pending;
+  const answer = pending ?? pv.my_answer;
 
+  // La réponse reste modifiable jusqu'à la fin du chrono
   const submit = async (i: number) => {
-    if (answer !== null) return;
+    if (i === answer) return;
     setPending(i);
     try { await rpc('submit_answer', { p_token: stored.token, p_choice: i }); refresh(); }
     catch (e: any) { setPending(null); push(e.message, 'error'); refresh(); }
@@ -131,7 +135,7 @@ export default function PlayPage() {
           <button className="btn btn-ghost btn-sm" onClick={(e) => { e.stopPropagation(); manager.enabled = false; setSoundAsked(true); }}>Continuer sans le son</button>
         </div>
       )}
-      <FlashOverlay flash={flash} />
+      <FlashOverlay flash={flash} onClose={close} />
       <Toasts items={items} />
     </div>
   );
@@ -168,8 +172,8 @@ function PlayerPhase({ s, pv, answer, onAnswer, onBonus, onTheme }:
           <div className="pq-title">⚡ Sélection du champion : le plus rapide gagne</div>
           {q && <QuestionView s={s} live={live} />}
           {q && <Choices choices={q.choices} selected={answer} correct={q.correct ?? null}
-            disabled={!live || answer !== null || s.paused} onPick={live ? onAnswer : undefined} />}
-          {live && answer !== null && <div className="pq-wait">Réponse enregistrée ({LETTERS[answer]})</div>}
+            disabled={!live || s.paused} onPick={live ? onAnswer : undefined} />}
+          {live && answer !== null && <div className="pq-wait">Réponse {LETTERS[answer]} enregistrée — vous pouvez encore la changer<br /><small className="muted">c'est votre dernier choix qui compte, y compris pour la rapidité</small></div>}
           {s.phase === 'selection_tie' && <div className="pq-wait">{s.ui?.message}</div>}
           {s.phase === 'selection_result' && (
             <div className="champion-small zoom-in">
@@ -217,30 +221,34 @@ function PlayerPhase({ s, pv, answer, onAnswer, onBonus, onTheme }:
       const q = s.question;
       if (!q) return null;
       const live = s.phase === 'question';
-      const canPlay = (isCand || alive) && live && answer === null && !s.paused;
+      const canPlay = live && !s.paused;   // éliminés compris (réponse sans effet), réponse modifiable
       return (
         <div className="pq">
           <div className="pq-title">{s.chosen_theme} · {s.points} pts {isCand && '· vous êtes le candidat'}</div>
+          {!isCand && !alive && (
+            <div className="out-notice">Vous êtes éliminé
+              <small>Vous pouvez continuer à répondre pour vous entraîner (sans effet sur la partie) et vous pouvez être repêché.</small>
+            </div>
+          )}
           <QuestionView s={s} live={live} />
           <Choices choices={q.choices} selected={answer} correct={q.correct ?? null} removed={pv.removed}
             disabled={!canPlay} onPick={canPlay ? onAnswer : undefined} dist={pv.dist} />
-          {live && answer !== null && <div className="pq-wait">Réponse enregistrée ({LETTERS[answer]}) — définitive</div>}
-          {!isCand && !alive && <div className="pq-wait muted">Vous êtes spectateur — vous pouvez encore être repêché.</div>}
+          {live && answer !== null && <div className="pq-wait">Réponse {LETTERS[answer]} enregistrée — modifiable jusqu'à la fin du chrono</div>}
           {s.phase === 'closed' && <div className="pq-wait pulse">Suspense…</div>}
           {s.phase === 'revealed' && (isCand || pv.my_correct !== null) && (
             <div className="pq-result" style={{ background: pv.my_correct ? COLORS.correct : COLORS.wrong }}>
-              {pv.my_correct ? 'Bonne réponse !' : 'Mauvaise réponse'}
+              {pv.my_correct ? 'Bonne réponse !' : 'Mauvaise réponse'}{!isCand && !alive && ' (hors jeu)'}
             </div>
           )}
           {live && isCand && (
             <div className="bonus-bar">
               <button className="bonus-btn" disabled={!cb.change || s.paused} onClick={() => confirm('Changer de question ? Les réponses de tous seront annulées.') && onBonus('change')}>🔄 Changer de question <b>{cb.change ?? 0}</b></button>
-              <button className="bonus-btn" disabled={!cb.remove || answer !== null} onClick={() => onBonus('remove')}>✂ Retirer une mauvaise réponse <b>{cb.remove ?? 0}</b></button>
+              <button className="bonus-btn" disabled={!cb.remove} onClick={() => onBonus('remove')}>✂ Retirer une mauvaise réponse <b>{cb.remove ?? 0}</b></button>
             </div>
           )}
           {live && !isCand && alive && (
             <div className="bonus-bar">
-              <button className="bonus-btn" disabled={!pb.remove || answer !== null} onClick={() => onBonus('remove')}>✂ Retirer une mauvaise <b>{pb.remove ?? 0}</b></button>
+              <button className="bonus-btn" disabled={!pb.remove} onClick={() => onBonus('remove')}>✂ Retirer une mauvaise <b>{pb.remove ?? 0}</b></button>
               <button className="bonus-btn" disabled={!pb.dist || pv.has_dist} onClick={() => onBonus('dist')}>📊 Réponses les plus choisies <b>{pb.dist ?? 0}</b></button>
             </div>
           )}
@@ -273,7 +281,7 @@ function QuestionView({ s, live }: { s: PublicState; live: boolean }) {
   return (
     <div className="pq-q">
       <div className="pq-prompt">{q.prompt}</div>
-      {live && <Countdown deadline={s.deadline} startedAt={s.started_at} paused={s.paused} pausedAt={s.paused_at} size={64} />}
+      {live && <Countdown key={s.deadline ?? ''} deadline={s.deadline} startedAt={s.started_at} paused={s.paused} pausedAt={s.paused_at} size={64} />}
       <QuestionMedia q={q} />
     </div>
   );

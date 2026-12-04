@@ -14,6 +14,8 @@ interface Props {
   sounds: SoundManager;
   soundOn: boolean;
   setSoundOn: (v: boolean) => void;
+  bgOn: boolean;
+  setBgOn: (v: boolean) => void;
   toast: (t: string, k?: 'info' | 'error' | 'ok') => void;
   refresh: () => void;
 }
@@ -34,7 +36,7 @@ function nextLabel(s: PublicState): string | null {
   }
 }
 
-export default function ControlPanel({ state: s, hv, sounds, soundOn, setSoundOn, toast, refresh }: Props) {
+export default function ControlPanel({ state: s, hv, sounds, soundOn, setSoundOn, bgOn, setBgOn, toast, refresh }: Props) {
   const [busy, setBusy] = useState(false);
   const [showAnswer, setShowAnswer] = useState(false);
   const [stock, setStock] = useState<StockReport | null>(null);
@@ -113,7 +115,8 @@ export default function ControlPanel({ state: s, hv, sounds, soundOn, setSoundOn
       {s.status === 'running' && (
         <div className="panel-section">
           <h4>En direct</h4>
-          {live && <div>Réponses : <strong>{hv?.answered ?? 0}</strong> / {s.phase === 'selection_question' ? s.players.length : s.alive_count + 1}</div>}
+          {live && <div>Réponses : <strong>{hv?.answered ?? 0}</strong> / {s.phase === 'selection_question' ? s.players.length : s.alive_count + 1}
+            {s.phase === 'question' && (hv?.answered_out ?? 0) > 0 && <span className="muted small"> (+ {hv.answered_out} éliminé{hv.answered_out > 1 ? 's' : ''} hors jeu)</span>}</div>}
           {s.phase === 'question' && <div>Candidat : {hv?.candidate_answered ? '✅ a répondu' : '⏳ réfléchit'}</div>}
           {hv?.correct != null && ['question', 'closed', 'selection_question'].includes(s.phase) && (
             <div>Bonne réponse : {showAnswer ? <strong>{LETTERS[hv.correct]} — {s.question?.choices[hv.correct]}</strong>
@@ -175,8 +178,9 @@ export default function ControlPanel({ state: s, hv, sounds, soundOn, setSoundOn
           <h4>Soundboard</h4>
           <label className="check small"><input type="checkbox" checked={soundOn} onChange={(e) => setSoundOn(e.target.checked)} /> sons sur cet onglet</label>
         </div>
+        <label className="check small"><input type="checkbox" checked={bgOn} disabled={!sounds.has('background')} onChange={(e) => setBgOn(e.target.checked)} /> musique de fond {!sounds.has('background') && '(aucune musique téléversée)'}</label>
         <div className="soundboard">
-          {SOUND_EVENTS.map((e) => (
+          {SOUND_EVENTS.filter((e) => !e.background).map((e) => (
             <button key={e.key} className="btn btn-sm" disabled={!sounds.has(e.key)} onClick={() => sounds.play(e.key)}>{e.label}</button>
           ))}
           <button className="btn btn-sm btn-ghost" onClick={() => sounds.stop()}>■ Stop</button>

@@ -336,6 +336,7 @@ begin
   returning id into v_turn;
   update public.sessions set phase = 'theme_choice', current_turn_id = v_turn, ui = '{}'::jsonb where id = p_sid;
   update public.rounds set status = 'playing' where id = s.current_round_id;
+  perform public._event(p_sid, 'themes', 'system', format('Tour %s : choix de la thématique', p_number), array['themes'], false);
 end $$;
 
 create or replace function public._choose_theme(p_sid uuid, p_idx int, p_actor text)
@@ -351,6 +352,7 @@ begin
   v_qid := (v_opt->>'question_id')::uuid;
   insert into public.used_questions(session_id, question_id) values (p_sid, v_qid) on conflict do nothing;
   update public.turns set chosen_idx = p_idx, question_id = v_qid, phase = 'question',
+         extra_choice = nullif(v_opt->>'extra', ''),
          started_at = clock_timestamp(),
          deadline = clock_timestamp() + make_interval(secs => public._setting_int(s.settings, 'question_time', 20))
    where id = t.id;
@@ -367,6 +369,7 @@ begin
   if s.phase = 'question' then
     update public.turns set phase = 'closed' where id = t.id;
     update public.sessions set phase = 'closed' where id = p_sid;
+    perform public._event(p_sid, 'closed', 'system', 'Fin des réponses', array['answers_closed'], false);
     return;
   end if;
   if s.phase <> 'selection_question' then raise exception 'Aucune question en cours'; end if;
@@ -385,12 +388,12 @@ begin
   if v_first.player_id is null then
     update public.sessions set phase = 'selection_tie',
       ui = jsonb_build_object('message', 'Aucune bonne réponse : nouvelle question de sélection.') where id = p_sid;
-    perform public._event(p_sid, 'info', 'system', 'Aucune bonne réponse', '{}', false);
+    perform public._event(p_sid, 'info', 'system', 'Aucune bonne réponse', array['answers_closed'], false);
   elsif v_second.player_id is not null
         and date_trunc('milliseconds', v_second.answered_at) = date_trunc('milliseconds', v_first.answered_at) then
     update public.sessions set phase = 'selection_tie',
       ui = jsonb_build_object('message', 'Égalité parfaite : nouvelle question de sélection.') where id = p_sid;
-    perform public._event(p_sid, 'info', 'system', 'Égalité parfaite', '{}', false);
+    perform public._event(p_sid, 'info', 'system', 'Égalité parfaite', array['answers_closed'], false);
   else
     v_ms := floor(extract(epoch from (v_first.answered_at - t.started_at)) * 1000);
     update public.players set role = 'candidate' where id = v_first.player_id;
@@ -402,7 +405,7 @@ begin
      where id = p_sid;
     perform public._event(p_sid, 'champion', 'system',
       (select pseudo from public.players where id = v_first.player_id) || ' est le champion !',
-      array['champion'], true, jsonb_build_object('player_id', v_first.player_id, 'ms', v_ms));
+      array['answers_closed','champion'], true, jsonb_build_object('player_id', v_first.player_id, 'ms', v_ms));
   end if;
 end $$;
 
@@ -423,6 +426,8 @@ begin
   v_pts := public._points(s.settings, t.level);
 
   update public.answers set correct = (choice = q.correct) where turn_id = t.id;
+  update public.answers a set spectator = false from public.players pl
+   where a.turn_id = t.id and pl.id = a.player_id and pl.status = 'alive';
   v_cand_ok := exists (select 1 from public.answers where turn_id = t.id and player_id = r.candidate_id and correct);
 
   -- Public
@@ -478,7 +483,11 @@ begin
                             'eliminated_now', v_elim, 'rescued', v_rescued, 'saved', v_saved,
                             'immunity', v_immune,
                             'eliminated_ids', (select coalesce(jsonb_agg(player_id), '[]') from public.answers
-                                                where turn_id = t.id and eliminated))
+                                                where turn_id = t.id and eliminated),
+                            'correct_ids', (select coalesce(jsonb_agg(player_id), '[]') from public.answers
+                                                where turn_id = t.id and correct),
+                            'wrong_ids', (select coalesce(jsonb_agg(player_id), '[]') from public.answers
+                                                where turn_id = t.id and not correct))
    where id = p_sid;
   perform public._event(p_sid, 'reveal', 'system', v_text, v_sounds, true,
     jsonb_build_object('candidate_correct', v_cand_ok, 'eliminated', v_elim, 'rescued', v_rescued, 'immunity', v_immune));
@@ -500,7 +509,7 @@ begin
                             'all_out', v_surv = 0)
    where id = p_sid;
   perform public._event(p_sid, 'round_end', 'system',
-    format('Fin de la manche %s : %s remporte %s points', s.round_no, coalesce(v_cand, '—'), v_gain), '{}', true);
+    format('Fin de la manche %s : %s remporte %s points', s.round_no, coalesce(v_cand, '—'), v_gain), array['victory'], true);
 end $$;
 
 create or replace function public._finish(p_sid uuid)
@@ -811,14 +820,16 @@ end $$;
 -- Vue détaillée pour le pupitre (sans révéler la réponse du candidat à l'écran projeté)
 create or replace function public.host_view(p_sid uuid)
 returns jsonb language plpgsql security definer set search_path = public as $$
-declare s public.sessions; t public.turns; r public.rounds; v_answered int; v_alive int; v_ids jsonb; v_correct int;
+declare s public.sessions; t public.turns; r public.rounds; v_answered int; v_alive int; v_ids jsonb; v_correct int; v_out int;
         v_cand_answered boolean; v_undo text;
 begin
   select * into s from public.sessions where id = p_sid and owner = auth.uid();
   if not found then raise exception 'Accès refusé'; end if;
   select * into t from public.turns where id = s.current_turn_id;
   select * into r from public.rounds where id = s.current_round_id;
-  select count(*), coalesce(jsonb_agg(player_id), '[]') into v_answered, v_ids
+  select count(*) filter (where not spectator), coalesce(jsonb_agg(player_id) filter (where not spectator), '[]'),
+         count(*) filter (where spectator)
+    into v_answered, v_ids, v_out
     from public.answers where turn_id = t.id and choice >= 0;
   select correct into v_correct from public.questions where id = t.question_id;
   v_cand_answered := exists (select 1 from public.answers where turn_id = t.id and player_id = r.candidate_id);
@@ -826,7 +837,7 @@ begin
    where session_id = p_sid and snapshot is not null and not undone order by id desc limit 1;
   return jsonb_build_object(
     'server_now', clock_timestamp(), 'code', s.code, 'hacker_code', s.hacker_code, 'settings', s.settings,
-    'game_id', s.game_id, 'answered', v_answered, 'answered_ids', v_ids, 'candidate_answered', v_cand_answered,
+    'game_id', s.game_id, 'answered', v_answered, 'answered_ids', v_ids, 'answered_out', v_out, 'candidate_answered', v_cand_answered,
     'correct', v_correct, 'double_rescue', r.double_rescue, 'candidate_bonus', r.candidate_bonus,
     'undo_label', v_undo,
     'theme_options', case when t.kind = 'turn' then t.theme_options end);
@@ -854,7 +865,7 @@ begin
                   'reponse', case when a.choice < 0 then '(aucune)'
                                   when a.choice = 3 then t.extra_choice
                                   else (array[q.choice1, q.choice2, q.choice3])[a.choice + 1] end,
-                  'correcte', a.correct, 'elimine', a.eliminated,
+                  'correcte', a.correct, 'elimine', a.eliminated, 'hors_jeu', a.spectator,
                   'temps_ms', case when a.choice >= 0 then floor(extract(epoch from (a.answered_at - t.started_at)) * 1000) end
                 ) order by r.number, t.created_at, p.pseudo), '[]')
                 from public.answers a
@@ -866,7 +877,7 @@ begin
     'players', (select coalesce(jsonb_agg(jsonb_build_object(
                   'joueur', p.pseudo, 'statut', p.status,
                   'bonnes_reponses', (select count(*) from public.answers a join public.turns t on t.id = a.turn_id
-                                       where a.player_id = p.id and a.correct and t.kind = 'turn'),
+                                       where a.player_id = p.id and a.correct and not a.spectator and t.kind = 'turn'),
                   'eliminations', (select count(*) from public.answers a where a.player_id = p.id and a.eliminated),
                   'temps_moyen_ms', (select floor(avg(extract(epoch from (a.answered_at - t.started_at)) * 1000))
                                        from public.answers a join public.turns t on t.id = a.turn_id
@@ -955,7 +966,7 @@ begin
                                          count(*) filter (where a.choice = 2), count(*) filter (where a.choice = 3)))
       into v_dist
       from public.answers a where a.turn_id = t.id and a.player_id <> coalesce(r.candidate_id, gen_random_uuid())
-       and a.player_id <> p.id and a.choice >= 0;
+       and a.player_id <> p.id and a.choice >= 0 and not a.spectator;
   end if;
   if p.role = 'candidate' and t.see_questions and s.phase = 'theme_choice' then
     select jsonb_agg(jsonb_build_object('idx', o.ord - 1, 'theme', o.v->>'theme_name', 'prompt', q.prompt) order by o.ord)
@@ -979,18 +990,13 @@ end $$;
 create or replace function public.submit_answer(p_token uuid, p_choice int)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare p public.players := public._player(p_token); s public.sessions; t public.turns; v_now timestamptz := clock_timestamp();
-        v_removed jsonb;
+        v_removed jsonb; v_spect boolean; v_prev int;
 begin
   select * into s from public.sessions where id = p.session_id;
   if s.paused then raise exception 'La partie est en pause'; end if;
+  if p.status = 'kicked' then raise exception 'Vous avez été exclu de la partie'; end if;
+  if s.phase not in ('selection_question', 'question') then raise exception 'Les réponses sont closes'; end if;
   select * into t from public.turns where id = s.current_turn_id;
-  if s.phase = 'selection_question' then
-    if p.status = 'kicked' then raise exception 'Vous avez été exclu de la partie'; end if;
-  elsif s.phase = 'question' then
-    if p.status <> 'alive' then raise exception 'Vous êtes éliminé : vous ne pouvez plus répondre'; end if;
-  else
-    raise exception 'Les réponses sont closes';
-  end if;
   if v_now > t.deadline + interval '1 second' then raise exception 'Temps écoulé'; end if;
   if p_choice < 0 or p_choice > (case when t.extra_choice is not null then 3 else 2 end) then
     raise exception 'Proposition invalide';
@@ -998,10 +1004,15 @@ begin
   select data->'removed' into v_removed from public.player_effects
    where turn_id = t.id and player_id = p.id and kind = 'remove';
   if v_removed is not null and v_removed @> to_jsonb(p_choice) then raise exception 'Proposition retirée'; end if;
-  insert into public.answers(turn_id, player_id, choice, answered_at) values (t.id, p.id, p_choice, v_now)
-  on conflict (turn_id, player_id) do nothing;
-  if not found then raise exception 'Réponse déjà enregistrée'; end if;
-  return jsonb_build_object('ok', true, 'answered_at', v_now);
+  -- un joueur éliminé peut répondre pour s'entraîner : sa réponse est sans effet sur la partie
+  v_spect := s.phase = 'question' and p.status = 'eliminated';
+  select choice into v_prev from public.answers where turn_id = t.id and player_id = p.id;
+  if v_prev = p_choice then return jsonb_build_object('ok', true, 'changed', false); end if;
+  -- la réponse reste modifiable jusqu'à la fin du chrono ; l'horodatage retenu est celui du dernier choix
+  insert into public.answers(turn_id, player_id, choice, answered_at, spectator) values (t.id, p.id, p_choice, v_now, v_spect)
+  on conflict (turn_id, player_id) do update
+    set choice = excluded.choice, answered_at = excluded.answered_at, spectator = excluded.spectator;
+  return jsonb_build_object('ok', true, 'changed', v_prev is not null, 'answered_at', v_now);
 end $$;
 
 create or replace function public._remove_wrong(p_turn public.turns, p_player uuid)
@@ -1048,7 +1059,6 @@ begin
       update public.turns set see_questions = true where id = t.id;
     elsif p_kind = 'remove' then
       if s.phase <> 'question' then raise exception 'Utilisable pendant la question'; end if;
-      if exists (select 1 from public.answers where turn_id = t.id and player_id = p.id) then raise exception 'Vous avez déjà répondu'; end if;
       v_pick := public._remove_wrong(t, p.id);
     elsif p_kind = 'change' then
       if s.phase <> 'question' then raise exception 'Utilisable une fois la question affichée'; end if;
@@ -1085,7 +1095,6 @@ begin
     raise exception 'Déjà actif pour cette question';
   end if;
   if p_kind = 'remove' then
-    if exists (select 1 from public.answers where turn_id = t.id and player_id = p.id) then raise exception 'Vous avez déjà répondu'; end if;
     v_pick := public._remove_wrong(t, p.id);
   else
     insert into public.player_effects(turn_id, player_id, kind) values (t.id, p.id, 'dist') on conflict do nothing;
@@ -1111,10 +1120,13 @@ end $$;
 
 create or replace function public.player_sounds(p_session uuid)
 returns jsonb language sql security definer set search_path = public as $$
+  -- Bonne/mauvaise réponse, repêchage et élimination : toujours disponibles sur l'écran du joueur
+  -- (ils ne sont joués que chez le joueur concerné) ; les autres selon la case « jouer chez les joueurs ».
   select coalesce(jsonb_agg(jsonb_build_object('event', so.event, 'path', so.path)), '[]')
     from public.sounds so
     join public.sessions s on s.owner = so.owner and s.id = p_session
-    join public.sound_settings ss on ss.owner = so.owner and ss.event = so.event and ss.play_on_players;
+    left join public.sound_settings ss on ss.owner = so.owner and ss.event = so.event
+   where so.event in ('correct','wrong','rescue','elimination') or coalesce(ss.play_on_players, false);
 $$;
 
 -- =====================================================================
@@ -1131,7 +1143,7 @@ begin
   if t.kind = 'turn' then
     select jsonb_agg(jsonb_build_object('idx', o.ord - 1, 'theme', o.v->>'theme_name', 'prompt', q.prompt,
              'choices', jsonb_build_array(q.choice1, q.choice2, q.choice3), 'correct', q.correct,
-             'extra_choice', q.extra_choice) order by o.ord)
+             'extra_choice', q.extra_choice, 'armed_extra', o.v->>'extra') order by o.ord)
       into v_opts
       from jsonb_array_elements(t.theme_options) with ordinality o(v, ord)
       join public.questions q on q.id = (o.v->>'question_id')::uuid;
@@ -1156,6 +1168,7 @@ create or replace function public.hacker_action(p_code text, p_hacker text, p_ac
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare s public.sessions := public._hacker_session(p_code, p_hacker); t public.turns; q public.questions;
         v_snap jsonb := public._snapshot(s.id); v jsonb; v_text text; v_opts jsonb; v_excl uuid[];
+        v_idx int; v_opt jsonb;
 begin
   if s.status <> 'running' then raise exception 'La partie n''est pas en cours'; end if;
   select * into t from public.turns where id = s.current_turn_id;
@@ -1174,17 +1187,33 @@ begin
                           array['hacker','rescue'], true, jsonb_build_object('action', p_action, 'rescued', v), v_snap);
 
   elsif p_action = 'extra_choice' then
-    if s.phase not in ('question') then raise exception 'Utilisable pendant une question'; end if;
-    if t.extra_choice is not null then raise exception 'La 4e proposition est déjà affichée'; end if;
-    select * into q from public.questions where id = t.question_id;
+    if s.phase = 'theme_choice' then
+      -- piège posé AVANT le choix : la 4e proposition apparaîtra si le candidat choisit cette thématique
+      v_idx := nullif(p_arg->>'idx', '')::int;
+      v_opt := t.theme_options->v_idx;
+      if v_idx is null or v_opt is null then raise exception 'Choisissez la thématique à piéger'; end if;
+      if coalesce(v_opt->>'extra', '') <> '' then raise exception 'Cette thématique est déjà piégée'; end if;
+      select * into q from public.questions where id = (v_opt->>'question_id')::uuid;
+    elsif s.phase = 'question' then
+      if t.extra_choice is not null then raise exception 'La 4e proposition est déjà affichée'; end if;
+      select * into q from public.questions where id = t.question_id;
+    else
+      raise exception 'Utilisable pendant le choix de la thématique ou pendant une question';
+    end if;
     v_text := coalesce(nullif(trim(coalesce(p_arg->>'text', '')), ''), q.extra_choice);
     if v_text is null then raise exception 'Saisissez la 4e proposition (aucune n''est enregistrée pour cette question)'; end if;
     if lower(v_text) = lower((array[q.choice1, q.choice2, q.choice3])[q.correct + 1]) then
       raise exception 'La 4e proposition doit être fausse';
     end if;
-    update public.turns set extra_choice = v_text where id = t.id;
-    perform public._event(s.id, 'hacker', 'hacker', 'Le Hacker ajoute une 4e proposition !', array['hacker'], true,
-                          jsonb_build_object('action', p_action), v_snap);
+    if s.phase = 'theme_choice' then
+      update public.turns set theme_options = jsonb_set(theme_options, array[v_idx::text, 'extra'], to_jsonb(v_text)) where id = t.id;
+      perform public._event(s.id, 'hacker', 'hacker', 'Le Hacker a piégé une thématique avec une 4e proposition !', array['hacker'], true,
+                            jsonb_build_object('action', p_action), v_snap);
+    else
+      update public.turns set extra_choice = v_text where id = t.id;
+      perform public._event(s.id, 'hacker', 'hacker', 'Le Hacker ajoute une 4e proposition !', array['hacker'], true,
+                            jsonb_build_object('action', p_action), v_snap);
+    end if;
 
   elsif p_action = 'reroll_themes' then
     if s.phase <> 'theme_choice' then raise exception 'Utilisable avant le choix de la thématique'; end if;

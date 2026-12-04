@@ -50,7 +50,8 @@ function HackerConsole({ creds, onLogout }: { creds: { code: string; hcode: stri
   const [hv, setHv] = useState<any>(null);
   const [extra, setExtra] = useState('');
   const { state, connected } = useSessionState(hv?.session_id);
-  const { flash, banner, show, setBanner } = useFlash();
+  const { flash, banner, show, setBanner, close } = useFlash();
+  const [traps, setTraps] = useState<Record<number, string>>({});
   const { items, push } = useToasts();
   const nav = useNavigate();
 
@@ -62,6 +63,11 @@ function HackerConsole({ creds, onLogout }: { creds: { code: string; hcode: stri
   useEffect(() => { refresh(); }, [state?.updated_at, refresh]);
   useEffect(() => { const id = window.setInterval(refresh, 2000); return () => window.clearInterval(id); }, [refresh]);
   useEffect(() => { setExtra(hv?.current?.extra_choice || ''); }, [hv?.current?.prompt]);
+  // propositions pré-remplies avec la 4e proposition enregistrée de chaque question du tour
+  const optionsKey = (hv?.options || []).map((o: any) => o.prompt).join('|');
+  useEffect(() => {
+    setTraps(Object.fromEntries((hv?.options || []).map((o: any) => [o.idx, o.extra_choice || ''])));
+  }, [optionsKey]);
 
   useNewEvents(state, (e, s) => {
     const fx = eventFx(e, s, null);
@@ -107,6 +113,8 @@ function HackerConsole({ creds, onLogout }: { creds: { code: string; hcode: stri
               <input className="input" placeholder="4ᵉ proposition (fausse)" value={extra} onChange={(e) => setExtra(e.target.value)} />
               <button className="btn btn-yellow" disabled={phase !== 'question' || !!hv.current?.extra_shown} onClick={() => act('extra_choice', { text: extra })}>➕ 4ᵉ proposition</button>
             </div>
+            <p className="muted small">Pendant la question : ajoutée immédiatement. Avant le choix de la thématique : piégez une
+              thématique dans « Questions du tour » ; la 4ᵉ proposition n'apparaîtra que si le candidat la choisit.</p>
             <button className="btn btn-yellow" disabled={phase !== 'theme_choice'} onClick={() => act('reroll_themes')}>🔀 Changer les questions des thématiques</button>
           </div>
         </div>
@@ -118,6 +126,14 @@ function HackerConsole({ creds, onLogout }: { creds: { code: string; hcode: stri
               <div className="hq-theme">{o.theme}</div>
               <div className="hq-prompt">{o.prompt}</div>
               <div className="hq-answer">✔ {LETTERS[o.correct]} — {o.choices[o.correct]}</div>
+              {o.armed_extra ? <span className="chip chip-trap">🪤 Piégée : « {o.armed_extra} »</span>
+                : phase === 'theme_choice' && (
+                  <div className="trap-row">
+                    <input className="input" placeholder="4ᵉ proposition (fausse)" value={traps[o.idx] ?? ''}
+                      onChange={(e) => setTraps({ ...traps, [o.idx]: e.target.value })} />
+                    <button className="btn btn-sm btn-yellow" onClick={() => act('extra_choice', { idx: o.idx, text: traps[o.idx] ?? '' })}>🪤 Piéger</button>
+                  </div>
+                )}
             </div>
           )) : <p className="muted">—</p>}
           {hv.current && (
@@ -148,7 +164,7 @@ function HackerConsole({ creds, onLogout }: { creds: { code: string; hcode: stri
           </table>
         </div>
       </section>
-      <FlashOverlay flash={flash} />
+      <FlashOverlay flash={flash} onClose={close} />
       <Toasts items={items} />
     </div>
   );

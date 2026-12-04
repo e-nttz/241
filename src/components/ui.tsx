@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { LETTERS } from '../lib/constants';
+import { FLASH_MS, LETTERS } from '../lib/constants';
 import { useRemaining } from '../lib/time';
 import type { PublicQuestion } from '../lib/types';
 
 /* ------------------------------------------------------------------ */
-/* Flash plein écran (1,8 s) puis bandeau persistant                    */
+/* Pop-up plein écran (≈ 4,5 s, touchez pour fermer) puis bandeau persistant */
 /* ------------------------------------------------------------------ */
 export interface FlashData { color: string; title: string; text?: string; blink?: boolean; key: number; }
 
@@ -16,17 +16,20 @@ export function useFlash() {
     window.clearTimeout(timer.current);
     setFlash({ color, title, text, blink, key: Date.now() });
     if (persist) setBanner({ color, text: text ? `${title} — ${text}` : title });
-    timer.current = window.setTimeout(() => setFlash(null), 1800);
+    timer.current = window.setTimeout(() => setFlash(null), FLASH_MS);
   };
-  return { flash, banner, show, setBanner };
+  const close = () => { window.clearTimeout(timer.current); setFlash(null); };
+  return { flash, banner, show, setBanner, close };
 }
 
-export function FlashOverlay({ flash }: { flash: FlashData | null }) {
+export function FlashOverlay({ flash, onClose }: { flash: FlashData | null; onClose?: () => void }) {
   if (!flash) return null;
   return (
-    <div key={flash.key} className={`flash ${flash.blink ? 'flash-blink' : ''}`} style={{ background: flash.color }}>
+    <div key={flash.key} className={`flash ${flash.blink ? 'flash-blink' : ''}`}
+      style={{ background: flash.color, animationDuration: `${FLASH_MS}ms` }} onClick={onClose}>
       <div className="flash-title">{flash.title}</div>
       {flash.text && <div className="flash-text">{flash.text}</div>}
+      {onClose && <div className="flash-hint">touchez pour fermer</div>}
     </div>
   );
 }

@@ -31,6 +31,10 @@ scripts/               Test de charge (75 joueurs simulés), générateur de la 
 2. **Base de données** : ouvrez *SQL Editor* et exécutez **dans l'ordre** :
    - `supabase/migrations/20261201000001_schema.sql`
    - `supabase/migrations/20261201000002_engine.sql`
+   - `supabase/migrations/20261201000003_grants.sql` (droits d'accès de l'API, indispensables sur les projets Supabase récents)
+
+   **Mise à jour d'une base déjà installée** : exécutez uniquement le fichier de mise à jour le plus récent,
+   `supabase/migrations/20261204000004_maj_reponses_sons.sql`. Il peut être rejoué sans risque.
 
    Avec la CLI Supabase, vous pouvez aussi lancer `supabase link --project-ref <ref>` puis `supabase db push`.
 3. **Temps réel** : la migration ajoute la table `session_public` à la publication `supabase_realtime`.
@@ -159,6 +163,7 @@ createdb quiz_test
 psql -d quiz_test -f supabase/tests/supabase_stub.sql      # imite auth.uid(), rôles anon/authenticated
 psql -d quiz_test -f supabase/migrations/20261201000001_schema.sql
 psql -d quiz_test -f supabase/migrations/20261201000002_engine.sql
+psql -d quiz_test -f supabase/migrations/20261201000003_grants.sql
 # adaptez la ligne DB = [...] en tête de sim.py (hôte, port, base), puis :
 python3 supabase/tests/sim.py
 ```
@@ -201,6 +206,23 @@ Les hypothèses de la section 17 du cahier des charges sont appliquées telles q
 - **Corrections** : l'animateur peut juger une réponse correcte ou fausse après la révélation (la cagnotte ou le statut
   est ajusté), éliminer ou remettre en jeu un joueur, corriger la cagnotte, et annuler la dernière action
   (plusieurs annulations successives sont possibles).
+- **Réponses modifiables** (remplace l'hypothèse 9 du cahier des charges) : chaque joueur peut changer sa réponse
+  jusqu'à la fin du chrono. C'est le dernier choix qui compte. Pour la sélection du champion, la rapidité est mesurée
+  sur ce dernier choix.
+- **Joueurs éliminés** : ils peuvent continuer à répondre pour s'entraîner. Leur écran indique qu'ils sont éliminés.
+  Leurs réponses n'ont aucun effet sur la partie : pas de remise en jeu, pas de score, et elles ne sont pas comptées
+  dans la répartition des réponses. L'export les signale avec la colonne `hors_jeu`.
+- **Sons** :
+  - « Bonne réponse », « Mauvaise réponse », « Élimination » et « Repêchage » ne sont joués que sur l'écran du
+    joueur concerné, jamais sur le grand écran ;
+  - sons ajoutés : « Choix de la thématique », « Fin des réponses » (à la clôture), « Musique de victoire » (fin de
+    manche) et « Musique de fond » (en boucle quand aucun autre son ne joue ; case à cocher dans le soundboard) ;
+  - tout son en cours est coupé, avec un fondu, au passage à l'étape suivante et à la mise en pause.
+- **Pop-ups** : elles restent affichées 4,5 s sur les écrans des joueurs et du Hacker. On peut toucher l'écran pour
+  les fermer plus tôt. Le bandeau d'événement du grand écran reste 6,5 s.
+- **4ᵉ proposition du Hacker** : pendant la question, elle s'affiche immédiatement. Pendant le choix de la thématique,
+  le Hacker peut piéger une thématique ; la 4ᵉ proposition n'apparaîtra que si le candidat choisit cette thématique.
+  Changer les questions des thématiques annule les pièges.
 - **Médias** : images, audio, vidéo MP4/WebM ou liens YouTube, affichés sur toutes les vues.
 - **Fin de chrono sans pupitre ouvert** : la clôture automatique est déclenchée par l'écran de l'animateur. Si celui-ci
   est fermé, les réponses tardives sont quand même refusées par le serveur, et la partie reprend à la reconnexion.

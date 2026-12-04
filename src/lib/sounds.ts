@@ -1,26 +1,54 @@
 /**
- * Lecteur de sons : préchargement, déverrouillage mobile (appui unique), tirage aléatoire
- * parmi les sons d'un événement, lecture enchaînée de plusieurs sons.
+ * Lecteur de sons :
+ * - préchargement et déverrouillage mobile (appui unique) ;
+ * - tirage aléatoire parmi les sons d'un événement, lecture enchaînée ;
+ * - coupure (fondu) au changement d'étape ;
+ * - musique de fond en boucle, jouée uniquement quand aucun autre son ne joue.
  */
+const FADE_STEPS = 5;
+const FADE_MS = 50;
+const BG_VOLUME = 0.35;
+const BG_RESUME_DELAY = 900;
+
 export class SoundManager {
   private byEvent = new Map<string, HTMLAudioElement[]>();
   private unlocked = false;
   private queue: string[] = [];
   private playing = false;
   private current: HTMLAudioElement | null = null;
-  enabled = true;
+  private _enabled = true;
+
+  /** Sons en cours de lecture (un son long peut continuer pendant que le suivant démarre). */
+  private active = new Set<HTMLAudioElement>();
+  /** Incrémenté à chaque arrêt : invalide les minuteries et fins de lecture des sons coupés. */
+  private generation = 0;
+  private fades = new Map<HTMLAudioElement, number>();
+
+  /* Musique de fond */
+  private bgWanted = false;
+  private bg: HTMLAudioElement | null = null;
+  private bgTimer: number | undefined;
+
+  get enabled() { return this._enabled; }
+  set enabled(v: boolean) {
+    this._enabled = v;
+    if (!v) { this.stop(); this.pauseBackground(); } else this.scheduleBackground();
+  }
 
   load(list: { event: string; url: string }[]) {
     this.byEvent.clear();
+    this.bg = null;
     for (const s of list) {
       const a = new Audio();
       a.preload = 'auto';
       a.src = s.url;
+      if (s.event === 'background') a.loop = true;
       a.load();
       const arr = this.byEvent.get(s.event) || [];
       arr.push(a);
       this.byEvent.set(s.event, arr);
     }
+    this.scheduleBackground();
   }
 
   has(event: string) {
@@ -49,23 +77,60 @@ export class SoundManager {
       } catch { /* ignore */ }
     }
     this.unlocked = true;
+    this.scheduleBackground(200);
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Musique de fond                                                     */
+  /* ------------------------------------------------------------------ */
+  setBackground(on: boolean) {
+    this.bgWanted = on;
+    if (on) this.scheduleBackground(200); else this.pauseBackground();
+  }
+
+  private isSilent() {
+    return !this.playing && this.queue.length === 0 && this.active.size === 0;
+  }
+
+  private scheduleBackground(delay = BG_RESUME_DELAY) {
+    window.clearTimeout(this.bgTimer);
+    if (!this.bgWanted || !this._enabled || !this.has('background')) return;
+    this.bgTimer = window.setTimeout(() => {
+      if (!this.isSilent() || !this.bgWanted || !this._enabled) return;
+      if (!this.bg) {
+        const list = this.byEvent.get('background') || [];
+        this.bg = list[Math.floor(Math.random() * list.length)] || null;
+      }
+      const a = this.bg;
+      if (!a || !a.paused) return;
+      this.cancelFade(a);
+      a.volume = 0;
+      a.play().then(() => this.fadeTo(a, BG_VOLUME)).catch(() => undefined);
+    }, delay);
+  }
+
+  private pauseBackground() {
+    window.clearTimeout(this.bgTimer);
+    const a = this.bg;
+    if (a && !a.paused) this.fadeTo(a, 0, () => a.pause()); // reprendra au même endroit
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Sons d'événements                                                    */
+  /* ------------------------------------------------------------------ */
   play(event: string) {
     this.playSequence([event]);
   }
 
   /** Joue plusieurs sons à la suite (ex. bonne réponse puis élimination). */
   playSequence(events: string[]) {
-    if (!this.enabled) return;
-    this.queue.push(...events.filter((e) => this.has(e)));
+    if (!this._enabled) return;
+    const playable = events.filter((e) => e !== 'background' && this.has(e));
+    if (!playable.length) return;
+    this.pauseBackground();
+    this.queue.push(...playable);
     if (!this.playing) this.next();
   }
-
-  /** Sons en cours de lecture (un son long peut continuer pendant que le suivant démarre). */
-  private active = new Set<HTMLAudioElement>();
-  /** Incrémenté à chaque arrêt : invalide les minuteries et fins de lecture des sons coupés. */
-  private generation = 0;
 
   /** Coupe immédiatement tous les sons en cours et vide la file d'attente (fondu de 250 ms). */
   stop() {
@@ -73,26 +138,25 @@ export class SoundManager {
     this.queue = [];
     this.playing = false;
     this.current = null;
-    for (const a of Array.from(this.active)) this.fadeOut(a);
+    for (const a of Array.from(this.active)) {
+      this.fadeTo(a, 0, () => { a.pause(); a.currentTime = 0; a.volume = 1; });
+    }
     this.active.clear();
+    this.scheduleBackground(FADE_STEPS * FADE_MS + BG_RESUME_DELAY);
   }
 
-  private fades = new Map<HTMLAudioElement, number>();
-
-  private fadeOut(a: HTMLAudioElement) {
+  private fadeTo(a: HTMLAudioElement, target: number, done?: () => void) {
     this.cancelFade(a);
     const start = a.volume;
     let step = 0;
     const id = window.setInterval(() => {
       step++;
-      a.volume = Math.max(0, start * (1 - step / 5));
-      if (step >= 5) {
+      a.volume = Math.max(0, Math.min(1, start + (target - start) * (step / FADE_STEPS)));
+      if (step >= FADE_STEPS) {
         this.cancelFade(a);
-        a.pause();
-        a.currentTime = 0;
-        a.volume = 1;
+        done?.();
       }
-    }, 50);
+    }, FADE_MS);
     this.fades.set(a, id);
   }
 
@@ -103,7 +167,7 @@ export class SoundManager {
 
   private next() {
     const ev = this.queue.shift();
-    if (!ev) { this.playing = false; return; }
+    if (!ev) { this.playing = false; this.scheduleBackground(); return; }
     const list = this.byEvent.get(ev) || [];
     const a = list[Math.floor(Math.random() * list.length)];
     if (!a) { this.next(); return; }
@@ -115,17 +179,23 @@ export class SoundManager {
     a.currentTime = 0;
     this.active.add(a);
     let done = false;
-    const onEnded = () => { this.active.delete(a); finish(); };
+    // « release » suit la fin réelle du son (même s'il dure plus que la coupure de 4 s de la file)
+    const release = () => {
+      if (gen !== this.generation) return;
+      this.active.delete(a);
+      if (this.isSilent()) this.scheduleBackground();
+    };
     const finish = () => {
       if (done) return;
       done = true;
-      a.removeEventListener('ended', onEnded);
+      a.removeEventListener('ended', finish);
       if (gen !== this.generation) return; // son coupé entre-temps : ne pas relancer la file
       this.next();
     };
-    a.addEventListener('ended', onEnded);
+    a.addEventListener('ended', release, { once: true });
+    a.addEventListener('ended', finish);
     // Ne bloque pas la file au-delà de 4 s si le son est long
     window.setTimeout(finish, Math.min(4000, (a.duration && isFinite(a.duration) ? a.duration * 1000 : 4000)));
-    a.play().catch(() => { this.active.delete(a); finish(); });
+    a.play().catch(() => { release(); finish(); });
   }
 }

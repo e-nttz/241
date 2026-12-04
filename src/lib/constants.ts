@@ -1,16 +1,29 @@
 import type { Settings } from './types';
 
-export const SOUND_EVENTS: { key: string; label: string }[] = [
-  { key: 'suspense', label: 'Suspens question' },
-  { key: 'correct', label: 'Bonne réponse' },
-  { key: 'wrong', label: 'Mauvaise réponse' },
-  { key: 'rescue', label: 'Repêchage' },
-  { key: 'elimination', label: 'Élimination' },
-  { key: 'champion', label: 'Choix du champion' },
+/**
+ * personal : joué uniquement sur l'écran du joueur concerné (jamais sur le grand écran).
+ * background : musique de fond en boucle, jouée quand aucun autre son ne joue.
+ */
+export const SOUND_EVENTS: { key: string; label: string; personal?: boolean; background?: boolean }[] = [
   { key: 'intro', label: 'Jingle intro' },
+  { key: 'themes', label: 'Choix de la thématique' },
+  { key: 'suspense', label: 'Suspens question' },
+  { key: 'answers_closed', label: 'Fin des réponses' },
+  { key: 'correct', label: 'Bonne réponse', personal: true },
+  { key: 'wrong', label: 'Mauvaise réponse', personal: true },
+  { key: 'elimination', label: 'Élimination', personal: true },
+  { key: 'rescue', label: 'Repêchage', personal: true },
+  { key: 'champion', label: 'Choix du champion' },
   { key: 'hacker', label: 'Jingle Hacker' },
   { key: 'bonus', label: 'Jingle Bonus' },
+  { key: 'victory', label: 'Musique de victoire' },
+  { key: 'background', label: 'Musique de fond', background: true },
 ];
+
+export const PERSONAL_SOUNDS = SOUND_EVENTS.filter((e) => e.personal).map((e) => e.key);
+
+/** Durée d'affichage des pop-ups plein écran (ms). */
+export const FLASH_MS = 4500;
 
 export const COLORS = {
   correct: '#22C55E',
