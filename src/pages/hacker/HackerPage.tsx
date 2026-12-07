@@ -128,7 +128,7 @@ function HackerConsole({ creds, onLogout }: { creds: { code: string; hcode: stri
             <div key={o.idx} className={`hq ${state.chosen_theme === o.theme ? 'hq-chosen' : ''}`}>
               <div className="hq-theme">{o.theme}</div>
               <div className="hq-prompt">{o.prompt}</div>
-              <div className="hq-answer">✔ {LETTERS[o.correct]} — {o.choices[o.correct]}</div>
+              <div className="hq-answer">✔ {o.choices[o.correct]}</div>
               {o.armed_extra ? <span className="chip chip-trap">🪤 Piégée : « {o.armed_extra} »</span>
                 : phase === 'theme_choice' && (
                   <div className="trap-row">
@@ -143,8 +143,10 @@ function HackerConsole({ creds, onLogout }: { creds: { code: string; hcode: stri
             <div className="hq hq-current">
               <div className="hq-theme">Question en cours</div>
               <div className="hq-prompt">{hv.current.prompt}</div>
-              <ol type="A">{hv.current.choices.map((c: string, i: number) => <li key={i} className={i === hv.current.correct ? 'good' : ''}>{c}</li>)}
-                {hv.current.extra_shown && <li>{hv.current.extra_shown}</li>}</ol>
+              <ol type="A">{(hv.current.order || [0, 1, 2]).map((i: number) => {
+                const all = [...hv.current.choices, ...(hv.current.extra_shown ? [hv.current.extra_shown] : [])];
+                return <li key={i} className={i === hv.current.correct ? 'good' : ''}>{all[i]}{i === 3 && ' 🪤'}</li>;
+              })}</ol>
               {phase === 'question' && <div className="muted small">Candidat : {hv.candidate_answered ? 'a répondu' : 'réfléchit…'}</div>}
             </div>
           )}

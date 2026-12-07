@@ -30,6 +30,8 @@ export interface PublicQuestion {
   media_type: 'image' | 'audio' | 'video' | null;
   media_url: string | null;
   theme: string | null;
+  /** Ordre d'affichage : indices d'origine des propositions (ex. [2, 0, 3, 1]) */
+  order?: number[];
   correct?: number;
 }
 

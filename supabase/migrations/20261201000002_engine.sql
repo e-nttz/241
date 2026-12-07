@@ -23,6 +23,20 @@ returns int language sql immutable as $$
   select coalesce((p_settings->'points'->>(p_level-1))::int, 0);
 $$;
 
+-- Ordre d'affichage aléatoire des 4 propositions (indices d'origine 0..3)
+create or replace function public._shuffle4()
+returns int[] language sql volatile as $$
+  select array_agg(x order by random()) from unnest(array[0, 1, 2, 3]) x;
+$$;
+
+-- Insère la 4e proposition (indice 3) à une position aléatoire, sans déplacer les 3 autres
+create or replace function public._insert_extra(p_order int[])
+returns int[] language plpgsql volatile as $$
+declare v int[] := coalesce(p_order, array[0, 1, 2]); pos int := floor(random() * (coalesce(array_length(p_order, 1), 3) + 1))::int;
+begin
+  return v[1:pos] || array[3] || v[pos + 1:array_length(v, 1)];
+end $$;
+
 -- Session de l'animateur connecté (verrouillée pour mise à jour)
 create or replace function public._host_session(p_sid uuid)
 returns public.sessions language plpgsql security definer set search_path = public as $$
@@ -83,7 +97,8 @@ begin
     from jsonb_populate_recordset(null::public.rounds, snap->'rounds') x where r.id = x.id;
 
   update public.turns t set level = x.level, theme_options = x.theme_options, chosen_idx = x.chosen_idx,
-         question_id = x.question_id, extra_choice = x.extra_choice, see_questions = x.see_questions,
+         question_id = x.question_id, extra_choice = x.extra_choice, choice_order = x.choice_order,
+         see_questions = x.see_questions,
          phase = x.phase, started_at = x.started_at, deadline = x.deadline
     from jsonb_populate_recordset(null::public.turns, snap->'turns') x where t.id = x.id;
 
@@ -160,6 +175,8 @@ begin
     if t.extra_choice is not null then v_choices := v_choices || to_jsonb(t.extra_choice); end if;
     v_q := jsonb_build_object('prompt', q.prompt, 'choices', v_choices, 'media_type', q.media_type,
                               'media_url', q.media_url,
+                              'order', to_jsonb(coalesce(t.choice_order,
+                                         case when t.extra_choice is not null then array[0, 1, 2, 3] else array[0, 1, 2] end)),
                               'theme', (select name from public.themes where id = q.theme_id));
     if s.phase in ('selection_result','selection_tie','revealed') then
       v_q := v_q || jsonb_build_object('correct', q.correct);
@@ -353,6 +370,7 @@ begin
   insert into public.used_questions(session_id, question_id) values (p_sid, v_qid) on conflict do nothing;
   update public.turns set chosen_idx = p_idx, question_id = v_qid, phase = 'question',
          extra_choice = nullif(v_opt->>'extra', ''),
+         choice_order = case when nullif(v_opt->>'extra', '') is not null then public._shuffle4() end,
          started_at = clock_timestamp(),
          deadline = clock_timestamp() + make_interval(secs => public._setting_int(s.settings, 'question_time', 20))
    where id = t.id;
@@ -840,6 +858,8 @@ begin
     'game_id', s.game_id, 'answered', v_answered, 'answered_ids', v_ids, 'answered_out', v_out, 'candidate_answered', v_cand_answered,
     'correct', v_correct, 'double_rescue', r.double_rescue, 'candidate_bonus', r.candidate_bonus,
     'undo_label', v_undo,
+    'order', to_jsonb(coalesce(t.choice_order,
+               case when t.extra_choice is not null then array[0, 1, 2, 3] else array[0, 1, 2] end)),
     'theme_options', case when t.kind = 'turn' then t.theme_options end);
 end $$;
 
@@ -1073,7 +1093,7 @@ begin
       insert into public.used_questions(session_id, question_id) values (s.id, v_new.id) on conflict do nothing;
       delete from public.answers where turn_id = t.id;
       delete from public.player_effects where turn_id = t.id;
-      update public.turns set question_id = v_new.id, extra_choice = null, started_at = clock_timestamp(),
+      update public.turns set question_id = v_new.id, extra_choice = null, choice_order = null, started_at = clock_timestamp(),
              deadline = clock_timestamp() + make_interval(secs => public._setting_int(s.settings, 'question_time', 20)),
              theme_options = jsonb_set(theme_options, array[chosen_idx::text, 'question_id'], to_jsonb(v_new.id))
        where id = t.id;
@@ -1150,7 +1170,9 @@ begin
   end if;
   if t.question_id is not null then
     select jsonb_build_object('prompt', q.prompt, 'choices', jsonb_build_array(q.choice1, q.choice2, q.choice3),
-             'correct', q.correct, 'extra_choice', q.extra_choice, 'extra_shown', t.extra_choice)
+             'correct', q.correct, 'extra_choice', q.extra_choice, 'extra_shown', t.extra_choice,
+             'order', to_jsonb(coalesce(t.choice_order,
+                        case when t.extra_choice is not null then array[0, 1, 2, 3] else array[0, 1, 2] end)))
       into v_cur from public.questions q where q.id = t.question_id;
   end if;
   return jsonb_build_object(
@@ -1210,7 +1232,8 @@ begin
       perform public._event(s.id, 'hacker', 'hacker', 'Le Hacker a piégé une thématique avec une 4e proposition !', array['hacker'], true,
                             jsonb_build_object('action', p_action), v_snap);
     else
-      update public.turns set extra_choice = v_text where id = t.id;
+      -- position aléatoire, sans déplacer les propositions que les joueurs lisent déjà
+      update public.turns set extra_choice = v_text, choice_order = public._insert_extra(choice_order) where id = t.id;
       perform public._event(s.id, 'hacker', 'hacker', 'Le Hacker ajoute une 4e proposition !', array['hacker'], true,
                             jsonb_build_object('action', p_action), v_snap);
     end if;

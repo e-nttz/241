@@ -9,8 +9,8 @@ const FADE_STEPS = 5;
 const FADE_MS = 50;
 const BG_VOLUME = 0.35;
 const BG_RESUME_DELAY = 900;
-/** Ces sons coupent net le suspense encore en cours (annonce du champion, fin des réponses, résultats…). */
-const CUTS_SUSPENSE = ['champion', 'answers_closed', 'themes', 'victory', 'intro', 'correct', 'wrong', 'elimination', 'rescue'];
+/** Le suspense ne joue jamais en même temps qu'un autre son : tout autre son le coupe net. */
+const NEVER_CUT_SUSPENSE = ['suspense', 'background'];
 
 export class SoundManager {
   private byEvent = new Map<string, HTMLAudioElement[]>();
@@ -25,6 +25,8 @@ export class SoundManager {
   /** Incrémenté à chaque arrêt : invalide les minuteries et fins de lecture des sons coupés. */
   private generation = 0;
   private fades = new Map<HTMLAudioElement, number>();
+  /** Annule le suivi (fin de lecture, minuterie de 4 s) d'un son en cours. */
+  private cancels = new Map<HTMLAudioElement, () => void>();
 
   /* Musique de fond */
   private bgWanted = false;
@@ -127,7 +129,7 @@ export class SoundManager {
   /** Joue plusieurs sons à la suite (ex. bonne réponse puis élimination). */
   playSequence(events: string[]) {
     if (!this._enabled) return;
-    if (events.some((e) => CUTS_SUSPENSE.includes(e))) this.cut('suspense');
+    if (events.some((e) => !NEVER_CUT_SUSPENSE.includes(e) && this.has(e))) this.cut('suspense');
     const playable = events.filter((e) => e !== 'background' && this.has(e));
     if (!playable.length) return;
     this.pauseBackground();
@@ -150,10 +152,17 @@ export class SoundManager {
 
   /** Coupe immédiatement tous les sons d'un événement (ex. le suspense quand le champion est annoncé). */
   cut(event: string) {
+    // retire aussi ce son de la file d'attente
+    this.queue = this.queue.filter((e) => e !== event);
     for (const a of this.byEvent.get(event) || []) {
       if (a.paused) continue;
+      this.cancels.get(a)?.();
       this.active.delete(a);
-      if (this.current === a) this.current = null;
+      if (this.current === a) {
+        // le son coupé était celui que la file attendait : le suivant peut démarrer tout de suite
+        this.current = null;
+        this.playing = false;
+      }
       this.fadeTo(a, 0, () => { a.pause(); a.currentTime = 0; a.volume = 1; }, 2);
     }
   }
@@ -213,6 +222,12 @@ export class SoundManager {
     };
     a.addEventListener('ended', release, { once: true });
     a.addEventListener('ended', finish);
+    this.cancels.set(a, () => {
+      done = true;
+      a.removeEventListener('ended', finish);
+      a.removeEventListener('ended', release);
+      this.cancels.delete(a);
+    });
     // Ne bloque pas la file au-delà de 4 s si le son est long
     window.setTimeout(finish, Math.min(4000, (a.duration && isFinite(a.duration) ? a.duration * 1000 : 4000)));
     a.play().catch(() => { release(); finish(); });

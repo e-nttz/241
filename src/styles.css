@@ -206,7 +206,6 @@ label.check, label.radio { flex-direction: row; align-items: center; gap: 8px; f
 .choice.is-correct { background: var(--green) !important; border-color: #fff; animation: pop .5s ease both; opacity: 1 !important; }
 .choice.is-wrong { filter: grayscale(.8); opacity: .4; }
 .choice.is-wrong.selected { background: var(--red) !important; filter: none; opacity: 1; }
-.choice-extra { box-shadow: inset 0 0 0 3px var(--yellow); }
 .choice-dist { position: absolute; left: 0; top: 0; bottom: 0; background: rgba(255,255,255,.25); transition: width .5s; }
 .choice-pct { position: relative; z-index: 1; font-size: 14px; background: rgba(0,0,0,.3); border-radius: 8px; padding: 2px 8px; }
 .choices-big { grid-template-columns: 1fr 1fr; gap: 18px; }

@@ -89,28 +89,42 @@ function youTubeEmbed(url: string): string | null {
 /* ------------------------------------------------------------------ */
 /* Propositions                                                         */
 /* ------------------------------------------------------------------ */
-export function Choices({ choices, selected, correct, removed = [], disabled, onPick, big = false, dist }:
-  { choices: string[]; selected?: number | null; correct?: number | null; removed?: number[];
+/** Ordre d'affichage par défaut (0, 1, 2…) si le serveur n'en fournit pas. */
+export function displayOrder(choices: string[], order?: number[] | null): number[] {
+  return order && order.length === choices.length ? order : choices.map((_, i) => i);
+}
+
+/** Lettre affichée (A, B, C, D selon la position à l'écran) d'une proposition d'indice d'origine `i`. */
+export function letterOf(i: number, choices: string[], order?: number[] | null): string {
+  return LETTERS[displayOrder(choices, order).indexOf(i)] ?? '?';
+}
+
+/**
+ * Propositions affichées dans l'ordre `order`. Tous les indices manipulés (réponse, bonne réponse,
+ * propositions retirées, répartition) restent les indices d'ORIGINE ; seules la position et la lettre changent.
+ */
+export function Choices({ choices, order, selected, correct, removed = [], disabled, onPick, big = false, dist }:
+  { choices: string[]; order?: number[] | null; selected?: number | null; correct?: number | null; removed?: number[];
     disabled?: boolean; onPick?: (i: number) => void; big?: boolean; dist?: { total: number; counts: number[] } | null }) {
   return (
     <div className={`choices ${big ? 'choices-big' : ''}`}>
-      {choices.map((c, i) => {
+      {displayOrder(choices, order).map((i, pos) => {
+        const c = choices[i];
         const isRemoved = removed.includes(i);
         const revealed = correct !== undefined && correct !== null;
         const cls = [
           'choice',
-          `choice-${i}`,
+          `choice-${pos}`,
           selected === i ? 'selected' : '',
           revealed && i === correct ? 'is-correct' : '',
           revealed && i !== correct ? 'is-wrong' : '',
           isRemoved ? 'removed' : '',
-          i === 3 ? 'choice-extra' : '',
         ].join(' ');
         const pct = dist && dist.total > 0 ? Math.round((dist.counts[i] || 0) * 100 / dist.total) : null;
         return (
-          <button key={i} className={cls} style={{ animationDelay: `${i * 120}ms` }}
+          <button key={i} className={cls} style={{ animationDelay: `${pos * 120}ms` }}
             disabled={disabled || isRemoved || !onPick} onClick={() => onPick?.(i)}>
-            <span className="choice-letter">{LETTERS[i]}</span>
+            <span className="choice-letter">{LETTERS[pos]}</span>
             <span className="choice-text">{isRemoved ? '—' : c}</span>
             {pct !== null && <span className="choice-dist" style={{ width: `${pct}%` }} />}
             {pct !== null && <span className="choice-pct">{pct}%</span>}

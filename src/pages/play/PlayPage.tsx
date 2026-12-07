@@ -7,7 +7,7 @@ import { syncClock } from '../../lib/time';
 import { eventFx, sharedSounds } from '../../lib/eventFx';
 import { COLORS, LETTERS } from '../../lib/constants';
 import type { PlayerView, PublicState } from '../../lib/types';
-import { Choices, Countdown, FlashOverlay, QuestionMedia, StatusBanner, Toasts, useFlash, useToasts } from '../../components/ui';
+import { Choices, letterOf, Countdown, FlashOverlay, QuestionMedia, StatusBanner, Toasts, useFlash, useToasts } from '../../components/ui';
 import { loadPlayer, playerKey } from './JoinPage';
 
 export default function PlayPage() {
@@ -171,9 +171,9 @@ function PlayerPhase({ s, pv, answer, onAnswer, onBonus, onTheme }:
         <div className="pq">
           <div className="pq-title">⚡ Sélection du champion : le plus rapide gagne</div>
           {q && <QuestionView s={s} live={live} />}
-          {q && <Choices choices={q.choices} selected={answer} correct={q.correct ?? null}
+          {q && <Choices choices={q.choices} order={q.order} selected={answer} correct={q.correct ?? null}
             disabled={!live || s.paused} onPick={live ? onAnswer : undefined} />}
-          {live && answer !== null && <div className="pq-wait">Réponse {LETTERS[answer]} enregistrée — vous pouvez encore la changer<br /><small className="muted">c'est votre dernier choix qui compte, y compris pour la rapidité</small></div>}
+          {live && answer !== null && <div className="pq-wait">Réponse {letterOf(answer, q!.choices, q!.order)} enregistrée — vous pouvez encore la changer<br /><small className="muted">c'est votre dernier choix qui compte, y compris pour la rapidité</small></div>}
           {s.phase === 'selection_tie' && <div className="pq-wait">{s.ui?.message}</div>}
           {s.phase === 'selection_result' && (
             <div className="champion-small zoom-in">
@@ -231,9 +231,9 @@ function PlayerPhase({ s, pv, answer, onAnswer, onBonus, onTheme }:
             </div>
           )}
           <QuestionView s={s} live={live} />
-          <Choices choices={q.choices} selected={answer} correct={q.correct ?? null} removed={pv.removed}
+          <Choices choices={q.choices} order={q.order} selected={answer} correct={q.correct ?? null} removed={pv.removed}
             disabled={!canPlay} onPick={canPlay ? onAnswer : undefined} dist={pv.dist} />
-          {live && answer !== null && <div className="pq-wait">Réponse {LETTERS[answer]} enregistrée — modifiable jusqu'à la fin du chrono</div>}
+          {live && answer !== null && <div className="pq-wait">Réponse {letterOf(answer, q.choices, q.order)} enregistrée — modifiable jusqu'à la fin du chrono</div>}
           {s.phase === 'closed' && <div className="pq-wait pulse">Suspense…</div>}
           {s.phase === 'revealed' && (isCand || pv.my_correct !== null) && (
             <div className="pq-result" style={{ background: pv.my_correct ? COLORS.correct : COLORS.wrong }}>

@@ -5,7 +5,7 @@ import { LETTERS, PHASE_LABELS, SOUND_EVENTS } from '../../lib/constants';
 import { exportSession } from '../../lib/exportSession';
 import type { PublicState } from '../../lib/types';
 import type { SoundManager } from '../../lib/sounds';
-import { Modal } from '../../components/ui';
+import { Modal, letterOf } from '../../components/ui';
 import { StockTable, type StockReport } from '../dashboard/NewSession';
 
 interface Props {
@@ -119,7 +119,7 @@ export default function ControlPanel({ state: s, hv, sounds, soundOn, setSoundOn
             {s.phase === 'question' && (hv?.answered_out ?? 0) > 0 && <span className="muted small"> (+ {hv.answered_out} éliminé{hv.answered_out > 1 ? 's' : ''} hors jeu)</span>}</div>}
           {s.phase === 'question' && <div>Candidat : {hv?.candidate_answered ? '✅ a répondu' : '⏳ réfléchit'}</div>}
           {hv?.correct != null && ['question', 'closed', 'selection_question'].includes(s.phase) && (
-            <div>Bonne réponse : {showAnswer ? <strong>{LETTERS[hv.correct]} — {s.question?.choices[hv.correct]}</strong>
+            <div>Bonne réponse : {showAnswer ? <strong>{letterOf(hv.correct, s.question?.choices || [], hv.order)} — {s.question?.choices[hv.correct]}</strong>
               : <button className="btn btn-sm btn-ghost" onClick={() => setShowAnswer(true)}>afficher (pupitre uniquement)</button>}</div>
           )}
           {hv?.double_rescue && <div className="chip chip-yellow">Double repêchage armé par le Hacker</div>}

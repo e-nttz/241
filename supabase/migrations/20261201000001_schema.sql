@@ -152,6 +152,7 @@ create table if not exists public.turns (
   chosen_idx int,
   question_id uuid references public.questions(id) on delete set null,
   extra_choice text,
+  choice_order int[],          -- ordre d'affichage des propositions (indices d'origine) quand il y a une 4e proposition
   see_questions boolean not null default false,
   phase text not null default 'theme_choice',
   started_at timestamptz,

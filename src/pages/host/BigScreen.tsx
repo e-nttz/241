@@ -211,7 +211,7 @@ function QuestionBlock({ s, onExpire }: { s: PublicState; onExpire?: () => void 
         {live && <Countdown key={s.deadline ?? ''} deadline={s.deadline} startedAt={s.started_at} paused={s.paused} pausedAt={s.paused_at} size={140} onExpire={onExpire} />}
       </div>
       <QuestionMedia q={q} big />
-      <Choices choices={q.choices} correct={q.correct ?? null} big />
+      <Choices choices={q.choices} order={q.order} correct={q.correct ?? null} big />
     </div>
   );
 }
