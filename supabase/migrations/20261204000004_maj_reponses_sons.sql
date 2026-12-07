@@ -1234,6 +1234,25 @@ begin
                             jsonb_build_object('action', p_action), v_snap);
     end if;
 
+  elsif p_action = 'extra_all' then
+    -- Piège toutes les thématiques du tour avec la 4e proposition enregistrée de chaque question
+    if s.phase <> 'theme_choice' then raise exception 'Utilisable pendant le choix de la thématique'; end if;
+    select coalesce(jsonb_agg(
+             case when coalesce(o.v->>'extra', '') = '' and coalesce(trim(qq.extra_choice), '') <> ''
+                  then o.v || jsonb_build_object('extra', trim(qq.extra_choice)) else o.v end
+             order by o.ord), '[]'),
+           count(*) filter (where coalesce(o.v->>'extra', '') = '' and coalesce(trim(qq.extra_choice), '') <> '')
+      into v_opts, v_idx
+      from jsonb_array_elements(t.theme_options) with ordinality o(v, ord)
+      left join public.questions qq on qq.id = (o.v->>'question_id')::uuid;
+    if v_idx = 0 then
+      raise exception 'Aucune thématique à piéger : déjà piégées, ou aucune 4e proposition enregistrée pour ces questions';
+    end if;
+    update public.turns set theme_options = v_opts where id = t.id;
+    perform public._event(s.id, 'hacker', 'hacker', 'Le Hacker a piégé les thématiques avec une 4e proposition !', array['hacker'], true,
+                          jsonb_build_object('action', p_action, 'count', v_idx), v_snap);
+    v := jsonb_build_object('count', v_idx);
+
   elsif p_action = 'reroll_themes' then
     if s.phase <> 'theme_choice' then raise exception 'Utilisable avant le choix de la thématique'; end if;
     select array_agg((o->>'question_id')::uuid) into v_excl from jsonb_array_elements(t.theme_options) o;

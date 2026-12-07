@@ -9,6 +9,8 @@ const FADE_STEPS = 5;
 const FADE_MS = 50;
 const BG_VOLUME = 0.35;
 const BG_RESUME_DELAY = 900;
+/** Ces sons coupent net le suspense encore en cours (annonce du champion, fin des réponses, résultats…). */
+const CUTS_SUSPENSE = ['champion', 'answers_closed', 'themes', 'victory', 'intro', 'correct', 'wrong', 'elimination', 'rescue'];
 
 export class SoundManager {
   private byEvent = new Map<string, HTMLAudioElement[]>();
@@ -125,6 +127,7 @@ export class SoundManager {
   /** Joue plusieurs sons à la suite (ex. bonne réponse puis élimination). */
   playSequence(events: string[]) {
     if (!this._enabled) return;
+    if (events.some((e) => CUTS_SUSPENSE.includes(e))) this.cut('suspense');
     const playable = events.filter((e) => e !== 'background' && this.has(e));
     if (!playable.length) return;
     this.pauseBackground();
@@ -145,14 +148,30 @@ export class SoundManager {
     this.scheduleBackground(FADE_STEPS * FADE_MS + BG_RESUME_DELAY);
   }
 
-  private fadeTo(a: HTMLAudioElement, target: number, done?: () => void) {
+  /** Coupe immédiatement tous les sons d'un événement (ex. le suspense quand le champion est annoncé). */
+  cut(event: string) {
+    for (const a of this.byEvent.get(event) || []) {
+      if (a.paused) continue;
+      this.active.delete(a);
+      if (this.current === a) this.current = null;
+      this.fadeTo(a, 0, () => { a.pause(); a.currentTime = 0; a.volume = 1; }, 2);
+    }
+  }
+
+  private fadeTo(a: HTMLAudioElement, target: number, done?: () => void, steps = FADE_STEPS) {
     this.cancelFade(a);
+    // onglet en arrière-plan : les minuteries sont ralenties par le navigateur → pas de fondu
+    if (typeof document !== 'undefined' && document.hidden) {
+      a.volume = Math.max(0, Math.min(1, target));
+      done?.();
+      return;
+    }
     const start = a.volume;
     let step = 0;
     const id = window.setInterval(() => {
       step++;
-      a.volume = Math.max(0, Math.min(1, start + (target - start) * (step / FADE_STEPS)));
-      if (step >= FADE_STEPS) {
+      a.volume = Math.max(0, Math.min(1, start + (target - start) * (step / steps)));
+      if (step >= steps) {
         this.cancelFade(a);
         done?.();
       }

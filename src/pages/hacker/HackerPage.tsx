@@ -113,6 +113,9 @@ function HackerConsole({ creds, onLogout }: { creds: { code: string; hcode: stri
               <input className="input" placeholder="4ᵉ proposition (fausse)" value={extra} onChange={(e) => setExtra(e.target.value)} />
               <button className="btn btn-yellow" disabled={phase !== 'question' || !!hv.current?.extra_shown} onClick={() => act('extra_choice', { text: extra })}>➕ 4ᵉ proposition</button>
             </div>
+            <button className="btn btn-yellow" disabled={phase !== 'theme_choice' || !(hv.options || []).some((o: any) => !o.armed_extra && o.extra_choice)}
+              onClick={() => act('extra_all')}>🪤 Piéger toutes les thématiques</button>
+            <p className="muted small">Ajoute à chaque thématique du tour la 4ᵉ proposition enregistrée pour sa question, avant le choix du candidat.</p>
             <p className="muted small">Pendant la question : ajoutée immédiatement. Avant le choix de la thématique : piégez une
               thématique dans « Questions du tour » ; la 4ᵉ proposition n'apparaîtra que si le candidat la choisit.</p>
             <button className="btn btn-yellow" disabled={phase !== 'theme_choice'} onClick={() => act('reroll_themes')}>🔀 Changer les questions des thématiques</button>

@@ -33,8 +33,9 @@ scripts/               Test de charge (75 joueurs simulés), générateur de la 
    - `supabase/migrations/20261201000002_engine.sql`
    - `supabase/migrations/20261201000003_grants.sql` (droits d'accès de l'API, indispensables sur les projets Supabase récents)
 
-   **Mise à jour d'une base déjà installée** : exécutez uniquement le fichier de mise à jour le plus récent,
-   `supabase/migrations/20261204000004_maj_reponses_sons.sql`. Il peut être rejoué sans risque.
+   **Mise à jour d'une base déjà installée** : exécutez les fichiers de mise à jour (`2026120400000x_…`) que vous
+   n'avez pas encore passés, dans l'ordre. Chacun contient le moteur complet et peut être rejoué sans risque.
+   Le plus récent est `20261204000005_maj_hacker_pieges.sql`.
 
    Avec la CLI Supabase, vous pouvez aussi lancer `supabase link --project-ref <ref>` puis `supabase db push`.
 3. **Temps réel** : la migration ajoute la table `session_public` à la publication `supabase_realtime`.
@@ -222,7 +223,11 @@ Les hypothèses de la section 17 du cahier des charges sont appliquées telles q
   les fermer plus tôt. Le bandeau d'événement du grand écran reste 6,5 s.
 - **4ᵉ proposition du Hacker** : pendant la question, elle s'affiche immédiatement. Pendant le choix de la thématique,
   le Hacker peut piéger une thématique ; la 4ᵉ proposition n'apparaîtra que si le candidat choisit cette thématique.
-  Changer les questions des thématiques annule les pièges.
+  Le bouton « Piéger toutes les thématiques » ajoute d'un coup, à chaque thématique du tour, la 4ᵉ proposition
+  enregistrée dans la banque de questions. Les thématiques déjà piégées et les questions sans 4ᵉ proposition
+  enregistrée ne sont pas modifiées. Changer les questions des thématiques annule les pièges.
+- **Suspense** : il est coupé net dès que démarre le son du champion, de fin des réponses, du choix de thématique,
+  d'un résultat ou de victoire. Les jingles Hacker et Bonus s'ajoutent par-dessus sans le couper.
 - **Médias** : images, audio, vidéo MP4/WebM ou liens YouTube, affichés sur toutes les vues.
 - **Fin de chrono sans pupitre ouvert** : la clôture automatique est déclenchée par l'écran de l'animateur. Si celui-ci
   est fermé, les réponses tardives sont quand même refusées par le serveur, et la partie reprend à la reconnexion.
